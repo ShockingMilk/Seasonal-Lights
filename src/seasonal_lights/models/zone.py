@@ -10,6 +10,8 @@ class Zone:
     output: int
     pixel_count: int
     pixel_start: int = 0
+    led_profile_id: str | None = None
+    power_supply_id: str | None = None
 
     def __post_init__(self) -> None:
         if self.output < 0:

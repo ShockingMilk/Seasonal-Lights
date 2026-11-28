@@ -1,0 +1,16 @@
+led_profiles:
+  ws2811_5v:
+    name: "WS2811 5V RGB Pixels"
+    voltage: 5.0
+    max_watts_per_pixel: 0.3
+
+power_supplies:
+  bench_5v:
+    name: "Development 5V Supply"
+    voltage: 5.0
+    max_current_amps: 3.0
+    max_load_percent: 80.0
+
+defaults:
+  led_profile: "ws2811_5v"
+  power_supply: "bench_5v"

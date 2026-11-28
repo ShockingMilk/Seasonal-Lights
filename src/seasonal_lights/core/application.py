@@ -2,6 +2,7 @@ from pathlib import Path
 from typing import Any
 
 from seasonal_lights.core.controller import LightingController
+from seasonal_lights.core.power_analyzer import PowerAnalyzer
 from seasonal_lights.core.scene_engine import SceneEngine
 from seasonal_lights.core.scheduler import Scheduler
 from seasonal_lights.devices.simulator import SimulatorDevice
@@ -13,7 +14,6 @@ from seasonal_lights.models.scene import Scene
 from seasonal_lights.models.zone import Zone
 from seasonal_lights.utils.config import load_yaml
 from seasonal_lights.utils.switch import switch
-
 
 class SeasonalLightsApplication:
     """Builds and runs the Seasonal Lights application."""
@@ -32,6 +32,8 @@ class SeasonalLightsApplication:
         self.scheduler: Scheduler | None = None
         self.dashboard: SimulationDashboard | None = None
         self.scene: Scene | None = None
+        self.power_report: PowerAnalyzer | None = None
+
 
     def _load_config(
         self,
@@ -112,9 +114,11 @@ class SeasonalLightsApplication:
                 zone_id=zone_id,
                 name=data["name"],
                 device_id=data["device"],
-                output=int(data["output"]),
-                pixel_count=int(data["pixel_count"]),
-                pixel_start=int(data.get("pixel_start", 0)),
+                output=data["output"],
+                pixel_count=data["pixel_count"],
+                pixel_start=data.get("pixel_start", 0),
+                led_profile_id=data.get("led_profile"),
+                power_supply_id=data.get("power_supply"),
             )
 
     def build_scene(
@@ -227,6 +231,47 @@ class SeasonalLightsApplication:
             if effect.brightness > maximum_brightness:
                 effect.brightness = maximum_brightness
 
+        # Analyze power requirements before initializing devices.
+        power_config = self._load_config("power.yaml")
+
+        power_analyzer = PowerAnalyzer.from_config(
+            power_config
+        )
+
+        self.power_report = power_analyzer.analyze(
+            zones=self.zones,
+            effects=effects,
+        )
+
+        print(
+            power_analyzer.format_report(
+                self.power_report
+            )
+        )
+
+        # Prevent startup when a configured supply has a
+        # calculated overload or an incompatible voltage.
+        blocked_statuses = {
+            "OVERLOAD",
+            "VOLTAGE_MISMATCH",
+        }
+
+        blocked_supplies = [
+            supply
+            for supply in self.power_report.supplies
+            if supply.status in blocked_statuses
+        ]
+
+        if blocked_supplies:
+            names = ", ".join(
+                f"{supply.supply_name} ({supply.status})"
+                for supply in blocked_supplies
+            )
+
+            raise RuntimeError(
+                f"Power analysis failed: {names}"
+            )
+
         zone_pixel_counts = {
             zone_id: zone.pixel_count
             for zone_id, zone in self.zones.items()
@@ -239,6 +284,33 @@ class SeasonalLightsApplication:
             )
         )
 
+
+        # Load electrical configuration.
+        power_config = self._load_config("power.yaml")
+
+        # Build the electrical analyzer.
+        power_analyzer = PowerAnalyzer.from_config(
+            power_config
+        )
+
+        # Analyze the active scene.
+        self.power_report = power_analyzer.analyze(zones=self.zones, effects=effects)
+
+        # Display the results.
+        print(power_analyzer.format_report(self.power_report))
+
+        # Stop startup if a configured supply is overloaded.
+        overloaded_supplies = [
+            supply
+            for supply in self.power_report.supplies
+            if supply.status == "OVERLOAD"
+        ]
+
+        if overloaded_supplies:
+            names = ", ".join(supply.supply_name for supply in overloaded_supplies)
+
+            raise RuntimeError(f"Power analysis failed: overloaded supplies: {names}")
+        
         if visual:
             simulator_devices = {
                 device_id: device
