@@ -5,15 +5,18 @@ from seasonal_lights.core.controller import LightingController
 from seasonal_lights.core.power_analyzer import PowerAnalyzer
 from seasonal_lights.core.scene_engine import SceneEngine
 from seasonal_lights.core.scheduler import Scheduler
+from seasonal_lights.devices.pio import PioDevice
 from seasonal_lights.devices.simulator import SimulatorDevice
 from seasonal_lights.devices.visualizer import SimulationDashboard
 from seasonal_lights.effects.factory import create_effect
 from seasonal_lights.enums.device import DeviceType
 from seasonal_lights.models.device import Device
+from seasonal_lights.models.power import PowerAnalysisReport
 from seasonal_lights.models.scene import Scene
 from seasonal_lights.models.zone import Zone
 from seasonal_lights.utils.config import load_yaml
 from seasonal_lights.utils.switch import switch
+
 
 class SeasonalLightsApplication:
     """Builds and runs the Seasonal Lights application."""
@@ -32,8 +35,7 @@ class SeasonalLightsApplication:
         self.scheduler: Scheduler | None = None
         self.dashboard: SimulationDashboard | None = None
         self.scene: Scene | None = None
-        self.power_report: PowerAnalyzer | None = None
-
+        self.power_report: PowerAnalysisReport | None = None
 
     def _load_config(
         self,
@@ -77,7 +79,20 @@ class SeasonalLightsApplication:
                     name=device.name,
                     outputs=device.outputs,
                     pixels_per_output=device.pixels_per_output,
-                )
+                ),
+                DeviceType.LOCAL: lambda: PioDevice(
+                    name=device.name,
+                    outputs=device.outputs,
+                    pixels_per_output=device.pixels_per_output,
+                    device_path=data.get(
+                        "device_path",
+                        "/dev/leds0",
+                    ),
+                    brightness=int(data.get("brightness", 8)),
+                    startup_delay=float(
+                        data.get("startup_delay", 5.0)
+                    ),
+                ),
             },
             default=lambda: self._unsupported_device(device_type),
         )
@@ -284,33 +299,6 @@ class SeasonalLightsApplication:
             )
         )
 
-
-        # Load electrical configuration.
-        power_config = self._load_config("power.yaml")
-
-        # Build the electrical analyzer.
-        power_analyzer = PowerAnalyzer.from_config(
-            power_config
-        )
-
-        # Analyze the active scene.
-        self.power_report = power_analyzer.analyze(zones=self.zones, effects=effects)
-
-        # Display the results.
-        print(power_analyzer.format_report(self.power_report))
-
-        # Stop startup if a configured supply is overloaded.
-        overloaded_supplies = [
-            supply
-            for supply in self.power_report.supplies
-            if supply.status == "OVERLOAD"
-        ]
-
-        if overloaded_supplies:
-            names = ", ".join(supply.supply_name for supply in overloaded_supplies)
-
-            raise RuntimeError(f"Power analysis failed: overloaded supplies: {names}")
-        
         if visual:
             simulator_devices = {
                 device_id: device
@@ -328,8 +316,30 @@ class SeasonalLightsApplication:
                 zones=self.zones,
             )
 
-        for device in self.devices.values():
-            device.initialize()
+        # Initialize devices and clean up any devices that started
+        # successfully if a later device fails to initialize.
+        initialized_devices = []
+
+        try:
+            for device in self.devices.values():
+                device.initialize()
+                initialized_devices.append(device)
+
+        except Exception:
+            for device in reversed(initialized_devices):
+                try:
+                    device.shutdown()
+                except Exception as cleanup_error:
+                    print(
+                        "[WARNING] Device cleanup failed: "
+                        f"{cleanup_error}"
+                    )
+
+            if self.dashboard is not None:
+                self.dashboard.close()
+                self.dashboard = None
+
+            raise
 
         self.scheduler = Scheduler(
             engine=engine,

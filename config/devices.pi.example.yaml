@@ -1,0 +1,12 @@
+devices:
+
+  raspberry_pi:
+    type: "local"
+    name: "Raspberry Pi 5 PIO Controller"
+
+    outputs: 1
+    pixels_per_output: 50
+
+    device_path: "/dev/leds0"
+    brightness: 8
+    startup_delay: 5.0
